@@ -295,9 +295,29 @@ export async function creditRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: { code: 'PENDING_REPAYMENT', message: 'Un remboursement est en attente de confirmation. Faites approuver le précédent avant d\'en enregistrer un nouveau.' } })
     }
 
-    // Allow overpayment — cap the recorded amount at remaining, return change to caller
-    const recordedAmount = Math.min(body.data.amount, remaining)
-    const change = body.data.amount - recordedAmount
+    // Amount must be a multiple of dailyAmount (1 box = 1 day's payment)
+    // Exception: the final payment can be exactly the remaining balance (last fraction of a box)
+    const daily = loan.dailyAmount
+    if (daily > 0 && body.data.amount !== remaining && body.data.amount % daily !== 0) {
+      return reply.code(422).send({
+        error: {
+          code: 'INVALID_REPAYMENT_AMOUNT',
+          message: `Le montant doit être un multiple de ${daily} FCFA (1 jour = ${daily} FCFA). Ex: ${daily}, ${daily * 2}, ${daily * 3}…`,
+        },
+      })
+    }
+
+    if (body.data.amount > remaining) {
+      return reply.code(422).send({
+        error: {
+          code: 'AMOUNT_EXCEEDS_REMAINING',
+          message: `Le montant dépasse le solde restant de ${remaining} FCFA`,
+        },
+      })
+    }
+
+    const recordedAmount = body.data.amount
+    const change = 0
 
     await prisma.loanRepayment.create({
       data: {

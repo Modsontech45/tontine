@@ -137,6 +137,22 @@ export async function dashboardRoutes(app: FastifyInstance) {
       ORDER BY stake_amount
     `
 
+    // Clients with ≤3 boxes remaining in their open cycle
+    const nearFinish = await prisma.$queryRaw<Array<{ id: string; firstName: string; lastName: string; carnetNumber: string; daysLeft: number }>>`
+      SELECT
+        c.id,
+        c.first_name   AS "firstName",
+        c.last_name    AS "lastName",
+        c.carnet_number AS "carnetNumber",
+        (cy.max_boxes - cy.boxes_filled)::int AS "daysLeft"
+      FROM cycles cy
+      JOIN clients c ON cy.client_id = c.id
+      WHERE cy.status = 'OPEN'
+        AND cy.max_boxes - cy.boxes_filled <= 3
+        AND cy.max_boxes - cy.boxes_filled > 0
+      ORDER BY "daysLeft", c.last_name
+    `
+
     return {
       kpis: {
         activeClients, suspendedClients, closedClients,
@@ -158,6 +174,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
       cycleBreakdown,
       alertsByType,
       stakeDistribution: stakeDistrib,
+      nearFinishClients: nearFinish,
     }
   })
 }
