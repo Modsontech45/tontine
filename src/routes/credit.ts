@@ -289,13 +289,7 @@ export async function creditRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: { code: 'ALREADY_REPAID', message: 'Ce prêt est déjà entièrement remboursé' } })
     }
 
-    // Collectors must wait for the pending repayment to be confirmed before recording another
-    const isCollector = req.actor.role === 'COLLECTOR'
-    if (isCollector && loan.repayments.some(r => r.status === 'PENDING')) {
-      return reply.code(409).send({ error: { code: 'PENDING_REPAYMENT', message: 'Un remboursement est en attente de confirmation. Faites approuver le précédent avant d\'en enregistrer un nouveau.' } })
-    }
-
-    // Amount must be a multiple of dailyAmount (1 box = 1 day's payment)
+// Amount must be a multiple of dailyAmount (1 box = 1 day's payment)
     // Exception: the final payment can be exactly the remaining balance (last fraction of a box)
     const daily = loan.dailyAmount
     if (daily > 0 && body.data.amount !== remaining && body.data.amount % daily !== 0) {
