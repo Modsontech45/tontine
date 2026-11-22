@@ -72,35 +72,44 @@ async function getOrCreateConfig() {
 }
 
 async function getEligibility(clientId: string, config: Awaited<ReturnType<typeof getOrCreateConfig>>) {
-  const [client, latestCycle, cycleCount, activeLoan] = await Promise.all([
+  const [client, latestCycle, completedCycleCount, activeLoan, openCycleWithContribution] = await Promise.all([
     prisma.client.findUnique({ where: { id: clientId }, select: { id: true, status: true, firstName: true, lastName: true, carnetNumber: true } }),
     prisma.cycle.findFirst({
       where: { clientId, status: { not: 'CANCELLED' } },
       orderBy: { startDate: 'desc' },
       select: { stakeAmount: true, maxBoxes: true },
     }),
-    prisma.cycle.count({ where: { clientId, status: { not: 'CANCELLED' } } }),
+    // Must have finished at least one complete cycle
+    prisma.cycle.count({ where: { clientId, status: { in: ['CLOSED', 'PAID'] } } }),
     prisma.loanRequest.findFirst({
       where: { clientId, status: { in: ['PENDING', 'APPROVED'] } },
       select: { id: true, status: true, amount: true, requestedAt: true },
+    }),
+    // Must have already started contributing to a new (open) cycle
+    prisma.cycle.findFirst({
+      where: { clientId, status: 'OPEN', totalPaid: { gt: 0 } },
+      select: { id: true, totalPaid: true },
     }),
   ])
 
   if (!client) throw new AppError('NOT_FOUND', 'Client introuvable', 404)
 
-  const months = cycleCount
+  const months = completedCycleCount
   // Max loan = most recent cycle's stakeAmount × maxBoxes
   const maxLoanAmount = latestCycle ? latestCycle.stakeAmount * latestCycle.maxBoxes : 0
 
   const minLoanAmount = config.minLoanAmount ?? 5000
   const minMonths = config.minContributingMonths ?? 1
+  const hasCompletedCycle = completedCycleCount >= minMonths
+  const hasStartedNewCycle = openCycleWithContribution !== null
   const eligible = client.status === 'ACTIVE'
     && !activeLoan
     && config.isEnabled
-    && months >= minMonths
+    && hasCompletedCycle
     && maxLoanAmount >= minLoanAmount
+    && hasStartedNewCycle
 
-  return { eligible, months, minLoanAmount, maxLoanAmount, activeLoan, client }
+  return { eligible, months, minLoanAmount, maxLoanAmount, activeLoan, client, hasCompletedCycle, hasStartedNewCycle }
 }
 
 export async function creditRoutes(app: FastifyInstance): Promise<void> {
@@ -148,6 +157,8 @@ export async function creditRoutes(app: FastifyInstance): Promise<void> {
       maxLoanAmount: result.maxLoanAmount,
       isEnabled: config.isEnabled,
       activeLoan: result.activeLoan,
+      hasCompletedCycle: result.hasCompletedCycle,
+      hasStartedNewCycle: result.hasStartedNewCycle,
       interestShortPct: config.interestShortPct,
       interestLongPct: config.interestLongPct,
     })
@@ -161,9 +172,11 @@ export async function creditRoutes(app: FastifyInstance): Promise<void> {
     const config = await getOrCreateConfig()
     if (!config.isEnabled) return reply.code(403).send({ error: { code: 'CREDIT_DISABLED', message: 'Le crédit est désactivé' } })
 
-    const { eligible, activeLoan, minLoanAmount, maxLoanAmount } = await getEligibility(body.data.clientId, config)
+    const { eligible, activeLoan, minLoanAmount, maxLoanAmount, hasCompletedCycle, hasStartedNewCycle } = await getEligibility(body.data.clientId, config)
     if (!eligible) {
       if (activeLoan) return reply.code(409).send({ error: { code: 'LOAN_ACTIVE', message: 'Ce client a déjà une demande en cours' } })
+      if (!hasCompletedCycle) return reply.code(422).send({ error: { code: 'NO_COMPLETED_CYCLE', message: 'Ce client doit d\'abord compléter un cycle complet avant de pouvoir demander un crédit' } })
+      if (!hasStartedNewCycle) return reply.code(422).send({ error: { code: 'NO_NEW_CYCLE_CONTRIBUTION', message: 'Ce client doit commencer à cotiser sur un nouveau cycle avant de pouvoir demander un crédit' } })
       return reply.code(422).send({ error: { code: 'NOT_ELIGIBLE', message: 'Ce client n\'est pas encore éligible au crédit' } })
     }
 
