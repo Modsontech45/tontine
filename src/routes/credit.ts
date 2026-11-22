@@ -289,7 +289,9 @@ export async function creditRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: { code: 'ALREADY_REPAID', message: 'Ce prêt est déjà entièrement remboursé' } })
     }
 
-// Amount must be a multiple of dailyAmount (1 box = 1 day's payment)
+    const isCollector = req.actor.role === 'COLLECTOR'
+
+    // Amount must be a multiple of dailyAmount (1 box = 1 day's payment)
     // Exception: the final payment can be exactly the remaining balance (last fraction of a box)
     const daily = loan.dailyAmount
     if (daily > 0 && body.data.amount !== remaining && body.data.amount % daily !== 0) {
